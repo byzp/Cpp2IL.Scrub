@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Cpp2IlSourceRoot Condition="'$(Cpp2IlSourceRoot)' == ''">$(MSBuildThisFileDirectory)../../Cpp2IL</Cpp2IlSourceRoot>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Cpp2IL.Scrub.Core/Cpp2IL.Scrub.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Cpp2IlBinaryRoot)' == ''">
+    <ProjectReference Include="$(Cpp2IlSourceRoot)/Cpp2IL.Core/Cpp2IL.Core.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Cpp2IlBinaryRoot)' != ''">
+    <Reference Include="Cpp2IL.Core" HintPath="$(Cpp2IlBinaryRoot)/Cpp2IL.Core.dll" Private="false" />
+    <Reference Include="LibCpp2IL" HintPath="$(Cpp2IlBinaryRoot)/LibCpp2IL.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckCpp2IlReference" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(Cpp2IlBinaryRoot)' != '' and !Exists('$(Cpp2IlBinaryRoot)/Cpp2IL.Core.dll')" Text="Cpp2IlBinaryRoot must contain the matching Cpp2IL.Core.dll and LibCpp2IL.dll." />
+    <Error Condition="'$(Cpp2IlBinaryRoot)' == '' and !Exists('$(Cpp2IlSourceRoot)/Cpp2IL.Core/Cpp2IL.Core.csproj')" Text="Set Cpp2IlSourceRoot to a Cpp2IL checkout, or Cpp2IlBinaryRoot to matching built assemblies." />
+  </Target>
+</Project>

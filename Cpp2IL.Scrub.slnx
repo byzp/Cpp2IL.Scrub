@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Cpp2IL.Scrub.Core/Cpp2IL.Scrub.Core.csproj" />
+  <Project Path="Cpp2IL.Scrub/Cpp2IL.Scrub.csproj" />
+  <Project Path="Cpp2IL.Plugin.Scrub/Cpp2IL.Plugin.Scrub.csproj" />
+  <Project Path="Cpp2IL.Scrub.Tests/Cpp2IL.Scrub.Tests.csproj" />
+</Solution>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Cpp2IL.Scrub.Core/Cpp2IL.Scrub.Core.csproj" />
+    <ProjectReference Include="../Cpp2IL.Scrub/Cpp2IL.Scrub.csproj" />
+    <ProjectReference Include="../Cpp2IL.Plugin.Scrub/Cpp2IL.Plugin.Scrub.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Cpp2IlBinaryRoot)' != ''">
+    <PackageReference Include="AssetRipper.Primitives" Version="3.2.0" />
+    <Reference Include="Cpp2IL.Core" HintPath="$(Cpp2IlBinaryRoot)/Cpp2IL.Core.dll" />
+    <Reference Include="LibCpp2IL" HintPath="$(Cpp2IlBinaryRoot)/LibCpp2IL.dll" />
+    <Reference Include="StableNameDotNet" HintPath="$(Cpp2IlBinaryRoot)/StableNameDotNet.dll" />
+    <Reference Include="WasmDisassembler" HintPath="$(Cpp2IlBinaryRoot)/WasmDisassembler.dll" />
+  </ItemGroup>
+</Project>

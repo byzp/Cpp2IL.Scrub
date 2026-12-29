@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Cpp2IL.Scrub</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Cpp2IL.Scrub.Core/Cpp2IL.Scrub.Core.csproj" />
+  </ItemGroup>
+</Project>
