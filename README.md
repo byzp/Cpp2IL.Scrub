@@ -31,7 +31,7 @@ dotnet run --project Cpp2IL.Scrub -- --project /path/to/output --in-place
 dotnet run --project Cpp2IL.Scrub -- --project /path/to/output --dry-run --report /path/to/new-report.json
 ```
 
-`--jobs 1..32` controls file concurrency; the default is at most four workers. Individual stages can be disabled with `--no-rename`, `--no-expressions`, `--no-control-flow`, `--no-type-names`, `--no-runtime`, and `--no-format`. Use `--help` for all options. Exit codes are `0` for success, `1` when a check finds changes, `2` for argument or I/O errors, and `130` for cancellation.
+`--jobs 1..32` controls file concurrency; the default is at most four workers. Individual stages can be disabled with `--no-rename`, `--no-expressions`, `--no-control-flow`, `--no-type-names`, `--no-runtime`, `--no-constructors`, and `--no-format`. Use `--help` for all options. Exit codes are `0` for success, `1` when a check finds changes, `2` for argument or I/O errors, and `130` for cancellation.
 
 Normal runs write `scrub-report.json` in the output root. It contains scanned, changed, and skipped counts, rule counts, and entries for changed or skipped files. Reports contain no source text.
 
@@ -83,7 +83,30 @@ Hosts without Cpp2IL dependencies can use `Cpp2IL.Scrub.Core.ProjectScrubber`, o
 - Coalesce consecutive framework `Thread.MemoryBarrier()` calls when no intervening operation or attached comment requires preservation.
 - Remove a framework `RunClassConstructor(typeof(Self).TypeHandle)` call only inside that type's executing static constructor.
 - Recover `GetUninitializedObject(typeof(T))` followed by a built-in null guard and the unresolved generated `_002Ector(...)` spelling as `new T(...)` when an accessible matching constructor can be bound. Preserve branch scopes, fallback branches, and fences around constructor execution. Reject ordinary resolved methods, unknown types, inaccessible constructors, overloaded null comparisons, comments that would move, and arguments with effects or unsupported conversions.
+- Recover complete constructor chains of parameterless `new T()`, built-in non-null checks, and assignments to the containing type's instance fields as direct field initializers in the constructor body. Preserve allocation order and constructor exceptions; exclude properties, extra local uses, comments, unknown types, and additional business operations.
 - Normalize indentation to four spaces while preserving comments, diagnostic notes, and literal contents.
+
+### Constructor source recovery
+
+A generated constructor that allocates several collections through nested null guards can become:
+
+```csharp
+public Example()
+{
+    first_ = new Collection<First>();
+    second_ = new Collection<Second>();
+}
+```
+
+This rule recognizes the entire initialization chain before changing it. Successful object creation cannot return null, so its built-in null checks and final allocation-failure throw are redundant. Each intermediate local must be used only by its null check and field assignment.
+
+For these complete chains, a proven Cpp2IL native metadata publication prefix is treated as source-recovery scaffolding and removed. This intentionally discards observations of the generated native byte flag and its publication fences. Ordinary methods keep the publication behavior described below. Use `--no-constructors` to retain that behavior in constructor chains as well.
+
+Previously scrubbed publication prefixes are also recognized when their private generated helper still has exactly the expected fence-and-write implementation. Modified helpers are preserved.
+
+An immediately preceding `RunClassConstructor(typeof(T).TypeHandle)` is removed only when it names the allocated type and that type has no static initializer or its initialization is guaranteed by `new`. Generated source declarations take precedence over reference metadata for this check. Calls with uncertain `beforefieldinit` timing remain in their original position. The containing type's own static constructor and initialization timing are unchanged.
+
+Project references are used only for the constructor recovery model, so collection types declared in another generated assembly can be bound without broadening the other cleanup passes.
 
 ### Metadata publication and static constructors
 
@@ -97,7 +120,7 @@ Flag ownership must be proven by a complete generated declaration in the process
 
 Structural passes run to a fixed point and rebuild semantic binding after changes. Source with syntax errors or preprocessor directives is preserved and reported as skipped. Cleanup preserves comments and literal contents and does not reconstruct missing business logic. Unproven runtime scaffolding, pointer operations, and exceptions remain in place.
 
-Analysis uses per-file compilation with loaded framework metadata. Project processing also examines declarations and nearby `References/*.dll` files for runtime shadowing and generated flag ownership; it does not compile the full project reference graph. These checks authorize only transformations that can be established locally. Compile generated projects with their actual references for complete validation.
+Analysis uses per-file compilation with loaded framework metadata. Project processing also examines declarations and nearby `References/*.dll` files for runtime shadowing and generated flag ownership. Constructor recovery additionally binds against non-framework project references and checks matching generated type declarations; it does not compile the full project reference graph. Compile generated projects with their actual references for complete validation.
 
 ## Validation
 

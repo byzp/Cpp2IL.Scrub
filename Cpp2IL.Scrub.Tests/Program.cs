@@ -16,6 +16,7 @@ if (args is ["--validate-corpus", var input, var cleaned])
 (string Name, Action Run)[] tests =
 [
     .. RuntimeSemanticTests.Cases(Scrub, Compile, Evaluate, Require, WithTree),
+    .. ConstructorInitializationTests.Cases(Scrub, Compile, Evaluate, Require, WithTree),
     ("boolean comparison and ternary", () => Equivalent("public static bool Run(bool a) { return (a == true) ? true : false; }", [true], [false])),
     ("negative boolean comparison", () => Equivalent("public static bool Run(bool a) { return false == a; }", [true], [false])),
     ("double boolean negation", () => Equivalent("public static bool Run(bool a) { return !!a; }", [true], [false])),

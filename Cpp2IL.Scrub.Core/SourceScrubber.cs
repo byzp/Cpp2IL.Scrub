@@ -73,6 +73,12 @@ public sealed class SourceScrubber
                 if (options.OptimizeRuntimeScaffolding)
                 {
                     var model = Model();
+                    if (options.RecoverConstructorInitializers && root.DescendantNodes().OfType<ConstructorDeclarationSyntax>()
+                        .Any(ConstructorInitializationRewriter.CouldRecover))
+                    {
+                        root = new ConstructorInitializationRewriter(runtimeContext.ConstructorModel(model), runtimeContext, Count).Visit(root)!;
+                        model = Model();
+                    }
                     root = new RuntimeInitializationRewriter(model, runtimeContext, Count).Visit(root)!;
                     model = Model();
                     root = new ObjectConstructionRewriter(model, runtimeContext, Count).Visit(root)!;

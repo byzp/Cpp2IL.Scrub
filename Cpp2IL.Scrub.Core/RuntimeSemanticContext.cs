@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Collections.Concurrent;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
@@ -15,6 +16,10 @@ internal sealed partial class RuntimeSemanticContext
     private readonly HashSet<string> shadows = new(StringComparer.Ordinal);
     private readonly HashSet<string> sourceFlagTypes = new(StringComparer.Ordinal);
     private readonly HashSet<string> sourcePublicationFlags = new(StringComparer.Ordinal);
+    private readonly HashSet<string> implicitInitializationTypes = new(StringComparer.Ordinal);
+    private readonly List<MetadataReference> constructorReferences = [];
+    private readonly Dictionary<string, string[]> sourceTypePaths = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> sourceInitialization = new(StringComparer.Ordinal);
     private static readonly HashSet<string> IntrinsicTypes = new(StringComparer.Ordinal)
     {
         "System.Threading.Thread", "System.Runtime.CompilerServices.RuntimeHelpers",
@@ -28,8 +33,11 @@ internal sealed partial class RuntimeSemanticContext
         CancellationToken cancellationToken = default)
     {
         var context = new RuntimeSemanticContext();
+        var sources = sourcePaths.ToArray();
+        foreach (var group in sources.GroupBy(Path.GetFileNameWithoutExtension, StringComparer.Ordinal))
+            if (group.Key is not null) context.sourceTypePaths[group.Key] = group.ToArray();
         var sourceContainers = new Dictionary<string, List<TypeDeclarationSyntax>>(StringComparer.Ordinal);
-        foreach (var path in sourcePaths)
+        foreach (var path in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var source = File.ReadAllText(path);
@@ -89,12 +97,18 @@ internal sealed partial class RuntimeSemanticContext
                 var assembly = reader.GetString(reader.GetAssemblyDefinition().Name);
                 var framework = assembly is "mscorlib" or "System.Private.CoreLib" or "System.Runtime"
                     or "System.Runtime.Serialization.Formatters" or "System.Threading" or "System.Threading.Thread" or "netstandard";
+                if (!framework && assembly != "System" && !assembly.StartsWith("System.", StringComparison.Ordinal)
+                    && assembly != "Microsoft.CSharp")
+                    context.constructorReferences.Add(MetadataReference.CreateFromFile(path));
                 foreach (var handle in reader.TypeDefinitions)
                 {
                     var type = reader.GetTypeDefinition(handle);
                     var ns = reader.GetString(type.Namespace);
                     var name = reader.GetString(type.Name);
                     var fullName = ns + "." + name;
+                    if ((type.Attributes & TypeAttributes.BeforeFieldInit) == 0
+                        || !type.GetMethods().Any(m => reader.GetString(reader.GetMethodDefinition(m).Name) == ".cctor"))
+                        context.implicitInitializationTypes.Add(assembly + ":" + MetadataTypeName(reader, handle));
                     if (!framework && IntrinsicTypes.Contains(fullName)) context.shadows.Add(fullName);
                     if (assembly != "Cpp2IL.NativeState" || ns != "Cpp2ILInjected" || !FlagType(name)
                         || (type.Attributes & (TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit))
@@ -123,6 +137,10 @@ internal sealed partial class RuntimeSemanticContext
 
     public bool IsRuntimeMethod(SemanticModel model, InvocationExpressionSyntax invocation, string type, string method)
     {
+        var target = SyntaxFactsEx.Unwrap(invocation.Expression);
+        var name = target is MemberAccessExpressionSyntax access ? access.Name.Identifier.ValueText
+            : target is IdentifierNameSyntax identifier ? identifier.Identifier.ValueText : null;
+        if (name != method) return false;
         if (shadows.Contains(type) || model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol symbol)
             return false;
         return symbol.IsStatic && symbol.Name == method && symbol.ContainingType.ToDisplayString() == type
@@ -138,8 +156,11 @@ internal sealed partial class RuntimeSemanticContext
             var owner = field.ContainingType;
             if (!field.IsStatic || field.IsReadOnly || field.IsConst || field.IsVolatile
                 || field.Type.SpecialType != SpecialType.System_Byte || owner.ContainingNamespace.ToDisplayString() != "Cpp2ILInjected"
-                || !FlagType(owner.Name) || !FlagName(field.Name) || !owner.IsStatic
-                || owner.DeclaringSyntaxReferences is not [var declaration]) return false;
+                || !FlagType(owner.Name) || !FlagName(field.Name) || !owner.IsStatic) return false;
+            if (owner.DeclaringSyntaxReferences.Length == 0)
+                return field.ContainingAssembly.Identity.Name == "Cpp2IL.NativeState"
+                    && PublicationFlag(owner.ToDisplayString() + "." + field.Name);
+            if (owner.DeclaringSyntaxReferences is not [var declaration]) return false;
             if (declaration.GetSyntax() is not ClassDeclarationSyntax type || type.Modifiers.Any(SyntaxKind.PartialKeyword)
                 || type.Members.Any(m => m is not FieldDeclarationSyntax)) return false;
             return type.Members.OfType<FieldDeclarationSyntax>().SelectMany(f => f.Declaration.Variables)
@@ -152,9 +173,65 @@ internal sealed partial class RuntimeSemanticContext
             && (model.GetAliasInfo(identifier) is not null || model.GetSymbolInfo(identifier).Symbol is ILocalSymbol or IParameterSymbol
                 or IFieldSymbol or IPropertySymbol)) return false;
         var name = expression.WithoutTrivia().ToString().Replace("global::", "", StringComparison.Ordinal);
+        return PublicationFlag(name);
+    }
+
+    private bool PublicationFlag(string name)
+    {
         var separator = name.LastIndexOf('.');
         return separator > 0 && (sourceFlagTypes.Contains(name[..separator])
             ? sourcePublicationFlags.Contains(name) : publicationFlags.Contains(name));
+    }
+
+    public SemanticModel ConstructorModel(SemanticModel model) => constructorReferences.Count == 0 ? model
+        : ((CSharpCompilation)model.Compilation).AddReferences(constructorReferences).GetSemanticModel(model.SyntaxTree);
+
+    public bool NewInitializes(INamedTypeSymbol type)
+    {
+        if (type.DeclaringSyntaxReferences.Length > 0)
+            return SourceInitializes(type.DeclaringSyntaxReferences.Select(d => d.GetSyntax()).OfType<TypeDeclarationSyntax>().ToArray());
+        var name = SymbolTypeName(type.OriginalDefinition);
+        if (sourceTypePaths.TryGetValue(type.Name, out var paths))
+            return sourceInitialization.GetOrAdd(name, _ => SourceInitializes(paths.SelectMany(p =>
+                CSharpSyntaxTree.ParseText(File.ReadAllText(p)).GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>())
+                .Where(t => SourceTypeName(t) == name).ToArray()));
+        return implicitInitializationTypes.Contains(type.ContainingAssembly.Identity.Name + ":" + name);
+    }
+
+    private static bool SourceInitializes(TypeDeclarationSyntax[] declarations)
+    {
+        if (declarations.Length == 0 || declarations.Any(t => t.ContainsDiagnostics || t.ContainsDirectives)) return false;
+        if (declarations.Any(t => t.Members.OfType<ConstructorDeclarationSyntax>().Any(c => c.Modifiers.Any(SyntaxKind.StaticKeyword))))
+            return true;
+        return declarations is [var type] && !type.Modifiers.Any(SyntaxKind.PartialKeyword)
+            && !type.Members.Any(m => m switch
+            {
+                FieldDeclarationSyntax f => f.Modifiers.Any(SyntaxKind.StaticKeyword) && !f.Modifiers.Any(SyntaxKind.ConstKeyword)
+                    && f.Declaration.Variables.Any(v => v.Initializer is not null),
+                EventFieldDeclarationSyntax e => e.Modifiers.Any(SyntaxKind.StaticKeyword) && e.Declaration.Variables.Any(v => v.Initializer is not null),
+                PropertyDeclarationSyntax p => p.Modifiers.Any(SyntaxKind.StaticKeyword) && p.Initializer is not null,
+                _ => false,
+            });
+    }
+
+    private static string SymbolTypeName(INamedTypeSymbol type) => type.ContainingType is { } parent
+        ? SymbolTypeName(parent) + "+" + type.MetadataName : type.ContainingNamespace.IsGlobalNamespace
+            ? type.MetadataName : type.ContainingNamespace.ToDisplayString() + "." + type.MetadataName;
+
+    private static string SourceTypeName(TypeDeclarationSyntax type)
+    {
+        var name = type.Identifier.ValueText + (type.TypeParameterList is { Parameters.Count: > 0 } parameters ? "`" + parameters.Parameters.Count : "");
+        if (type.Parent is TypeDeclarationSyntax parent) return SourceTypeName(parent) + "+" + name;
+        return string.Join('.', type.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse().Select(n => n.Name.ToString()).Append(name));
+    }
+
+    private static string MetadataTypeName(MetadataReader reader, TypeDefinitionHandle handle)
+    {
+        var type = reader.GetTypeDefinition(handle);
+        var parent = type.GetDeclaringType();
+        var ns = reader.GetString(type.Namespace);
+        return parent.IsNil ? (ns.Length == 0 ? "" : ns + ".") + reader.GetString(type.Name)
+            : MetadataTypeName(reader, parent) + "+" + reader.GetString(type.Name);
     }
 
     private static bool FlagType(string name) => name == "MetadataInitializationFlags"

@@ -47,6 +47,7 @@ public static class ScrubCommandLine
                     case "--no-control-flow": options = options with { SimplifyControlFlow = false }; break;
                     case "--no-type-names": options = options with { SimplifyTypeNames = false }; break;
                     case "--no-runtime": options = options with { OptimizeRuntimeScaffolding = false }; break;
+                    case "--no-constructors": options = options with { RecoverConstructorInitializers = false }; break;
                     case "--no-format": options = options with { Format = false }; break;
                     default:
                         if (arg.StartsWith('-')) throw new ArgumentException($"Unknown option: {arg}");
@@ -104,6 +105,7 @@ public static class ScrubCommandLine
           --no-control-flow    Preserve goto statements and labels.
           --no-type-names       Preserve qualified primitive type names.
           --no-runtime         Preserve runtime initialization and allocation scaffolding.
+          --no-constructors    Preserve constructor field-initialization chains.
           --no-format          Preserve existing trivia except around rewrites.
           -h, --help           Show this help.
 
